@@ -559,17 +559,66 @@ end
 -- item (bags, chat, tooltips) puts its link into the post, as the chat box
 -- does. With the chat box open the link goes there instead, unless one of the
 -- post boxes is being typed in.
+-- Other EzWoW boxes that take links (the Utility Bar memo) are listed in
+-- _G.EzWoW_LinkBoxes (api 1, boxes[addon] = { Open, Focused, TypedAt }; seq
+-- grows each time any of them is typed in): the box being typed in takes a
+-- link, else (no chat box open) the open box typed in last; never two boxes
+-- at once.
 do
+    local LINK_NAME = "EzWoW-GroupFinder"
     local function chatBoxOpen()
         local fn = (ChatFrameUtil and ChatFrameUtil.GetActiveWindow) or _G.ChatEdit_GetActiveWindow
         if type(fn) ~= "function" then return false end
         local ok, box = pcall(fn)
         return ok and box ~= nil
     end
+    local function linkBoxes()
+        local reg = _G.EzWoW_LinkBoxes
+        if type(reg) ~= "table" then
+            reg = { api = 1, boxes = {} }
+            _G.EzWoW_LinkBoxes = reg
+        end
+        if type(reg.boxes) ~= "table" then reg.boxes = {} end
+        return reg
+    end
+    local function askBox(box, fn)
+        if type(box) ~= "table" or type(box[fn]) ~= "function" then return nil end
+        local ok, v = pcall(box[fn])
+        if ok and not ns.IsSecret(v) then return v end
+        return nil
+    end
+    -- another EzWoW box is typed in, or is open and was typed in after the post
+    local function otherBoxFirst()
+        local mine = compose.typedAt or 0
+        for name, box in pairs(linkBoxes().boxes) do
+            if name ~= LINK_NAME then
+                if askBox(box, "Focused") == true then return true end
+                if askBox(box, "Open") == true then
+                    local at = tonumber(askBox(box, "TypedAt")) or 0
+                    if at > mine or (at == mine and name < LINK_NAME) then return true end
+                end
+            end
+        end
+        return false
+    end
+    -- (the post boxes call this when they get the keyboard)
+    function compose.NoteTyped()
+        local reg = linkBoxes()
+        reg.seq = (tonumber(reg.seq) or 0) + 1
+        compose.typedAt = reg.seq
+    end
+    linkBoxes().boxes[LINK_NAME] = {
+        Open = function() return (compose.panel and compose.panel:IsVisible() and compose.messageEdit) and true or false end,
+        Focused = function()
+            return (compose.messageEdit and (compose.messageEdit:HasFocus() or compose.noteEdit:HasFocus())) and true or false
+        end,
+        TypedAt = function() return compose.typedAt or 0 end,
+    }
     local function postWantsLink()
         if not (compose.panel and compose.panel:IsVisible() and compose.messageEdit) then return false end
         if compose.messageEdit:HasFocus() or compose.noteEdit:HasFocus() then return true end
-        return not chatBoxOpen()
+        if chatBoxOpen() then return false end
+        return not otherBoxFirst()
     end
     local function shiftClick()
         return type(IsModifiedClick) == "function" and IsModifiedClick("CHATLINK") and true or false
@@ -796,8 +845,8 @@ local function buildCompose(parent)
     end)
     msgEdit:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     -- the box last typed in and where its cursor was: links go there
-    msgEdit:HookScript("OnEditFocusGained", function() compose.lastBox = "message" end)
-    noteEdit:HookScript("OnEditFocusGained", function() compose.lastBox = "note" end)
+    msgEdit:HookScript("OnEditFocusGained", function() compose.lastBox = "message"; compose.NoteTyped() end)
+    noteEdit:HookScript("OnEditFocusGained", function() compose.lastBox = "note"; compose.NoteTyped() end)
     msgEdit:HookScript("OnEditFocusLost", function(self) compose.cursor.message = self:GetCursorPosition() end)
     noteEdit:HookScript("OnEditFocusLost", function(self) compose.cursor.note = self:GetCursorPosition() end)
     compose.messageEdit = msgEdit
