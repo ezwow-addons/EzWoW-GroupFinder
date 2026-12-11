@@ -116,6 +116,15 @@ ns.Dungeons = {
     { key = "shaper", min = 58, max = 60,
       name = { koKR = "구체자의 정원", enUS = "The Shaper's Terrace", deDE = "Terrasse des Formers", frFR = "La terrasse du Façonneur", esES = "El Bancal del Creador", ruRU = "Терраса Создателя", zhCN = "塑造者之台", zhTW = "塑造者殿堂" },
       keys = { "구체자의정원", "구체자", "shaper", "shaper's terrace", "shapers terrace" } },
+    { key = "barrow-deeps", min = 60, max = 60, raidSize = 10,
+      name = { koKR = "지하 심굴", enUS = "The Barrow Deeps", deDE = "Grabhügeltiefen", frFR = "Profondeurs des tertres", esES = "Profundidades del Túmulo", ruRU = "Глубины Курганов", zhCN = "兽穴深渊", zhTW = "獸穴深淵" },
+      keys = { "지하심굴", "지하굴", "지하동굴", "barrow deeps", "barrow" } },
+    { key = "hyjal-summit", min = 60, max = 60, raidSize = 20,
+      name = { koKR = "하이잘 정상", enUS = "Hyjal Summit", deDE = "Hyjalgipfel", frFR = "Sommet d’Hyjal", esES = "La Cima Hyjal", ruRU = "Вершина Хиджала", zhCN = "海加尔峰", zhTW = "海加爾峰" },
+      keys = { "하이잘정상", "hyjal summit", "hyjal" } },
+    { key = "onyxia", min = 60, max = 60, raidSize = 40,
+      name = { koKR = "오닉시아의 둥지", enUS = "Onyxia's Lair", deDE = "Onyxias Hort", frFR = "Repaire d’Onyxia", esES = "Guarida de Onyxia", ruRU = "Логово Ониксии", zhCN = "奥妮克希亚的巢穴", zhTW = "奧妮克希亞的巢穴" },
+      keys = { "오닉시아의둥지", "오닉시아", "오닉", "onyxia's lair", "onyxia", "ony" } },
 }
 
 ns.DungeonByKey = {}
@@ -141,14 +150,21 @@ end
 function ns:GetDungeonLevels(key)
     local dungeon = self.DungeonByKey[key]
     if not dungeon then return "" end
+    if dungeon.raidSize then return tostring(dungeon.min) end
     return dungeon.min .. "-" .. dungeon.max
 end
 
--- True when the player's level suits the dungeon (one level of slack either way).
+function ns:GetGroupCapacity(key)
+    local dungeon = self.DungeonByKey[key]
+    return dungeon and dungeon.raidSize or 5
+end
+
+-- Dungeons allow one level of slack; these raids require level 60.
 function ns:DungeonFitsLevel(key, level)
     local dungeon = self.DungeonByKey[key]
     if not dungeon then return false end
     level = level or self.PlayerLevel()
+    if dungeon.raidSize then return level >= dungeon.min end
     return level >= dungeon.min - 1 and level <= dungeon.max + 1
 end
 
@@ -157,7 +173,7 @@ function ns:SuggestDungeon(level)
     level = level or self.PlayerLevel()
     local best, bestDist, upcoming
     for _, dungeon in ipairs(self.Dungeons) do
-        if dungeon.key ~= "sm" and dungeon.key ~= "dmaul" then
+        if not dungeon.raidSize and dungeon.key ~= "sm" and dungeon.key ~= "dmaul" then
             if level >= dungeon.min and level <= dungeon.max then
                 local dist = math.abs(level - (dungeon.min + dungeon.max) / 2)
                 if not bestDist or dist < bestDist then best, bestDist = dungeon, dist end

@@ -72,7 +72,8 @@ function ns.BuildPostText(c)
     local lang = chatLang()
     local dungeon = chatDungeonName(c.dungeon, lang)
     local roles = rolesText(c.roles or {}, lang)
-    local size = math.max(1, math.min(4, tonumber(c.size) or 1))
+    local capacity = ns:GetGroupCapacity(c.dungeon)
+    local size = math.max(1, math.min(capacity - 1, tonumber(c.size) or 1))
     local note = (c.note or ""):gsub("^%s+", ""):gsub("%s+$", "")
     local level = ns.PlayerLevel()
     local text
@@ -88,9 +89,9 @@ function ns.BuildPostText(c)
     else
         if lang == "ko" then
             text = (dungeon ~= "" and (dungeon .. " ") or "")
-                .. (roles ~= "" and roles or "파티원") .. " 구합니다 (" .. size .. "/5)"
+                .. (roles ~= "" and roles or "파티원") .. " 구합니다 (" .. size .. "/" .. capacity .. ")"
         else
-            text = "LF" .. (5 - size) .. "M" .. (dungeon ~= "" and (" " .. dungeon) or "")
+            text = "LF" .. (capacity - size) .. "M" .. (dungeon ~= "" and (" " .. dungeon) or "")
                 .. (roles ~= "" and (" - need " .. roles) or "")
         end
     end

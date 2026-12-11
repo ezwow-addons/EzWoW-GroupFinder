@@ -244,7 +244,7 @@ function ns.ParseMessage(text)
     local kind
     if hasAny(M.lfg, lfgMsg) then
         kind = "lfg"
-    elseif hasAny(M.lfm, msg) then
+    elseif hasAny(M.lfm, msg) or msg.spaced:find("%f[%w]lf%d%d?m%f[%W]") then
         kind = "lfm"
     end
     local boost = hasAny(M.boost, msg)
@@ -253,7 +253,7 @@ function ns.ParseMessage(text)
         if not kind then return nil end
         if hasAny(M.trade, msg) and not boost then return nil end
         -- "구해요" alone is too vague (trade, chatter): it needs a group word, a role or a quest
-        local explicit = msg.spaced:find("%f[%w]lf[mg1-4]") or hasAny(M.group, msg) or hasRole or hasAny(M.quest, msg)
+        local explicit = msg.spaced:find("%f[%w]lf[mg1-9]") or hasAny(M.group, msg) or hasRole or hasAny(M.quest, msg)
         if not explicit then return nil end
         keys[1] = hasAny(M.quest, msg) and "quest" or "other"
     elseif not kind then
@@ -262,8 +262,10 @@ function ns.ParseMessage(text)
         kind = "lfm"
     end
 
-    local need = tonumber(msg.spaced:match("lf(%d)m")) or tonumber(msg.compact:match("%f[%d](%d)명"))
-    local have = tonumber(msg.compact:match("(%d)/5"))
+    local need = tonumber(msg.spaced:match("%f[%w]lf(%d%d?)m%f[%W]")) or tonumber(msg.compact:match("%f[%d](%d%d?)명"))
+    local have, capacity = msg.compact:match("%f[%d](%d%d?)/(%d%d?)%f[%D]")
+    have, capacity = tonumber(have), tonumber(capacity)
+    if not capacity or capacity ~= ns:GetGroupCapacity(keys[1]) or have > capacity then have, capacity = nil, nil end
     local level = tonumber(msg.compact:match("(%d%d?)렙")) or tonumber(msg.compact:match("(%d%d?)레벨"))
         or tonumber(msg.spaced:match("lvl ?(%d%d?)")) or tonumber(msg.spaced:match("level (%d%d?)"))
 
@@ -277,6 +279,7 @@ function ns.ParseMessage(text)
         boost = boost or nil,
         need = need,
         have = have,
+        capacity = capacity,
         level = level,
     }
 end
@@ -419,11 +422,41 @@ end
 -----------------------------------------------------------------------------
 -- Alerts
 -----------------------------------------------------------------------------
-local function shouldAlert(post, previous)
+local ALERT_COOLDOWN = 300
+local keywordSetting, alertKeywords = "", {}
+
+local function matchAlertKeywords(post)
+    local setting = ns.SafeString(ns.db.alertKeywords) or ""
+    if setting ~= keywordSetting then
+        keywordSetting, alertKeywords = setting, {}
+        local seen = {}
+        local entries = setting:gsub("，", ",")
+        for entry in entries:gmatch("[^,\r\n]+") do
+            local label = ns.StripCodes(entry)
+            local term = ns.LowerText(label)
+            if term ~= "" and not seen[term] then
+                seen[term] = true
+                alertKeywords[#alertKeywords + 1] = { term = term, label = label:gsub("|", "||") }
+            end
+        end
+    end
+    if #alertKeywords == 0 then return end
+
+    local text = ns.LowerText(post.text)
+    local last = post.keywordAlertTimes and post.keywordAlertTimes[text]
+    if last and post.time - last < ALERT_COOLDOWN then return end
+
+    local matches = {}
+    for _, keyword in ipairs(alertKeywords) do
+        if text:find(keyword.term, 1, true) then matches[#matches + 1] = keyword.label end
+    end
+    if #matches > 0 then return table.concat(matches, ", "), text end
+end
+
+local function shouldAlert(post)
     local db = ns.db
-    if post.mine or not ns.PostVisible(post) then return false end
     -- the same sender's reposts alert at most once every 5 minutes
-    if post.lastAlert and post.time - post.lastAlert < 300 then return false end
+    if post.lastAlert and post.time - post.lastAlert < ALERT_COOLDOWN then return false end
     for _, key in ipairs(post.keys) do
         local dungeon = ns.DungeonByKey[key]
         if db.watch[key] or (dungeon and dungeon.parent and db.watch[dungeon.parent]) then return true end
@@ -440,11 +473,21 @@ end
 -- combat are printed after it (only the newest few, and only posts that still exist).
 local pendingAlerts = {}
 
+local function keywordAlertTitle(post)
+    return ns:L("optAlertKeywords") .. " [" .. post.alertKeywords .. "]"
+end
+
 local function printAlert(post)
-    local names = {}
-    for _, key in ipairs(post.keys) do names[#names + 1] = ns:GetDungeonName(key) end
+    local title
+    if post.alertKeywords then
+        title = keywordAlertTitle(post)
+    else
+        local names = {}
+        for _, key in ipairs(post.keys) do names[#names + 1] = ns:GetDungeonName(key) end
+        title = string.format(ns:L("alertMsg"), table.concat(names, " / "))
+    end
     local link = "|Hplayer:" .. post.sender .. "|h[" .. post.shortName .. "]|h"
-    ns.Print(string.format(ns:L("alertMsg"), table.concat(names, " / ")) .. " " .. link .. ": " .. post.text)
+    ns.Print(title .. " " .. link .. ": " .. post.text)
 end
 
 function ns.FlushPendingAlerts()
@@ -452,7 +495,12 @@ function ns.FlushPendingAlerts()
     local list = pendingAlerts
     pendingAlerts = {}
     for _, post in ipairs(list) do
-        if postBySender[post.sender] == post and not (ns.MainWindowShown and ns.MainWindowShown()) then
+        local current = postBySender[post.sender]
+        local stillCurrent = current == post
+            or (post.alertKeywords and current and current.lastAlert == post.lastAlert
+                and ns.LowerText(current.text) == ns.LowerText(post.text))
+        if stillCurrent and ns.PostVisible(current)
+            and (post.alertKeywords or not (ns.MainWindowShown and ns.MainWindowShown())) then
             printAlert(post)
         end
     end
@@ -460,7 +508,11 @@ end
 
 -- true when the alert was printed or queued
 local function alert(post)
-    if ns.MainWindowShown and ns.MainWindowShown() then return false end
+    if not post.alertKeywords and ns.MainWindowShown and ns.MainWindowShown() then return false end
+    if post.alertKeywords and ns.ShowKeywordAlert then
+        local message = (post.shortName .. ": " .. post.text):gsub("|", "||")
+        pcall(ns.ShowKeywordAlert, keywordAlertTitle(post), message)
+    end
     if InCombatLockdown() then
         for i = #pendingAlerts, 1, -1 do
             if pendingAlerts[i].sender == post.sender then tremove(pendingAlerts, i) end
@@ -475,6 +527,23 @@ local function alert(post)
         if sound then pcall(PlaySound, sound, "Master") end
     end
     return true
+end
+
+local function alertIfNeeded(post)
+    if post.mine or not ns.PostVisible(post) then return end
+    local matches, text = matchAlertKeywords(post)
+    post.alertKeywords = matches
+    if not (matches or shouldAlert(post)) or not alert(post) then return end
+
+    post.lastAlert = post.time
+    if matches then
+        local times = post.keywordAlertTimes or {}
+        for key, last in pairs(times) do
+            if post.time - last >= ALERT_COOLDOWN then times[key] = nil end
+        end
+        times[text] = post.time
+        post.keywordAlertTimes = times
+    end
 end
 
 -----------------------------------------------------------------------------
@@ -537,6 +606,7 @@ local function onChat(event, text, sender, _, channelName, _, _, _, _, channelBa
     post.channel = channelLabel(event, channelName, channelBaseName)
     post.time = now
     post.lastAlert = (previous and previous.key == post.key) and previous.lastAlert or nil
+    post.keywordAlertTimes = previous and previous.keywordAlertTimes or nil
     post.mine = ns.IsMe(guid, post.shortName)
     post.searchText = ns.LowerText(post.text .. " " .. post.shortName)
 
@@ -544,7 +614,7 @@ local function onChat(event, text, sender, _, channelName, _, _, _, _, channelBa
     tinsert(ns.Posts, 1, post)
     postBySender[sender] = post
 
-    if shouldAlert(post, previous) and alert(post) then post.lastAlert = now end
+    alertIfNeeded(post)
     notify()
 end
 

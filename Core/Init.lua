@@ -52,6 +52,7 @@ ns.DEFAULTS = {
     showLFG        = true,
     alertMyLevel   = false,
     alertSound     = true,
+    alertKeywords  = "",
     greetSelf      = true,
     greetWelcome   = true,
     thankBuffs     = true,
@@ -276,7 +277,8 @@ function ns:InitDB()
     end
     if type(db.compose.roles) ~= "table" then db.compose.roles = {} end
     db.expireMinutes = math.max(3, math.min(30, tonumber(db.expireMinutes) or 10))
-    db.compose.size = math.max(1, math.min(4, tonumber(db.compose.size) or 1))
+    local capacity = self:GetGroupCapacity(db.compose.dungeon)
+    db.compose.size = math.max(1, math.min(capacity - 1, tonumber(db.compose.size) or 1))
     self.db = db
 end
 

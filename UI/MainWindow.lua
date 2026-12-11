@@ -327,7 +327,7 @@ local function updatePostRow(row, post)
     row.roles:SetText(roles ~= "" and roles or colorize("-", S().disabled))
     -- members: "3/5" when the post says how many it has, "+2" when it says how many it needs
     if post.have then
-        row.members:SetText(colorize(post.have .. "/5", S().textBody))
+        row.members:SetText(colorize(post.have .. "/" .. (post.capacity or ns:GetGroupCapacity(post.key)), S().textBody))
     elseif post.need then
         row.members:SetText(colorize("+" .. post.need, S().textBody))
     else
@@ -339,7 +339,7 @@ local function updatePostRow(row, post)
     local title = postTitle(post)
     local dungeon = ns.DungeonByKey[post.key]
     if dungeon and #post.keys == 1 then
-        title = title .. colorize("  " .. dungeon.min .. "-" .. dungeon.max, ns:DungeonFitsLevel(post.key) and S().accent or S().textMuted)
+        title = title .. colorize("  " .. ns:GetDungeonLevels(post.key), ns:DungeonFitsLevel(post.key) and S().accent or S().textMuted)
     end
     ns.FitText(row.title, title, math.max(60, titleMax), 13, 9)
     row.title:SetTextColor(rgba(S().textBody))
@@ -381,6 +381,39 @@ end
 -----------------------------------------------------------------------------
 -- Browse tab
 -----------------------------------------------------------------------------
+local function buildKeywordInput(panel, left)
+    local labelWidth = 146
+    browse.keywordBox, browse.keywordEdit = UIKit:CreateEditBox(panel, 420, 26, function()
+        return ns:L("keywordPlaceholder")
+    end)
+    local box, edit = browse.keywordBox, browse.keywordEdit
+    box:SetPoint("TOPLEFT", left + labelWidth + 8, -32)
+    box:SetPoint("TOPRIGHT", -12, -32)
+
+    browse.keywordLabel = UIKit:CreateLabel(panel, "GameFontHighlightSmall",
+        "LEFT", box, "LEFT", -labelWidth - 8, 0, S().textMuted)
+    browse.keywordLabel:SetWidth(labelWidth)
+    browse.keywordLabel:SetJustifyH("LEFT")
+
+    edit:SetMaxLetters(255)
+    edit:SetText(ns.SafeString(ns.db.alertKeywords) or "")
+    edit:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    edit:HookScript("OnEditFocusLost", function(self)
+        ns.db.alertKeywords = self:GetText() or ""
+    end)
+    edit:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText(ns:L("keywordHint"), 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    edit:HookScript("OnLeave", function(self)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    panel:HookScript("OnHide", function()
+        if edit:HasFocus() then edit:ClearFocus() end
+    end)
+end
+
 local function buildBrowse(parent)
     local panel = CreateFrame("Frame", nil, parent)
     panel:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, CONTENT_TOP)
@@ -442,9 +475,11 @@ local function buildBrowse(parent)
     end)
     browse.roleChip.tooltip = function() return ns:L("myRoleTip") end
 
+    buildKeywordInput(panel, left)
+
     -- column titles above the list
     local header = CreateFrame("Frame", nil, panel)
-    header:SetPoint("TOPLEFT", left, -32)
+    header:SetPoint("TOPLEFT", left, -66)
     header:SetPoint("RIGHT", panel, "RIGHT", -12, 0)
     header:SetHeight(18)
     browse.header = {}
@@ -461,7 +496,7 @@ local function buildBrowse(parent)
     browse.header.colAge = ageHead
 
     browse.list = UIKit:CreateScrollList(panel, 50, 4, 1, createPostRow, updatePostRow)
-    browse.list:SetPoint("TOPLEFT", left, -52)
+    browse.list:SetPoint("TOPLEFT", left, -86)
     browse.list:SetPoint("BOTTOMRIGHT", -12, 0)
 
     browse.empty = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -490,6 +525,8 @@ function browse.Refresh()
     browse.roleChip:SetLabel(string.format(ns:L("myRoleChip"), ns:L(roleKey)))
     browse.roleChip:SetActive(db.myRoleOnly)
     browse.searchBox.UpdatePlaceholder()
+    ns.FitText(browse.keywordLabel, ns:L("optAlertKeywords"), 146, 12, 9)
+    browse.keywordBox.UpdatePlaceholder()
 
     local posts = ns.GetFilteredPosts(db.selected, browse.search:GetText())
     browse.list:SetData(posts, true)
@@ -774,7 +811,8 @@ local function buildCompose(parent)
         composeState().size = math.max(1, composeState().size - 1); onChange()
     end)
     compose.plus:SetScript("OnClick", function()
-        composeState().size = math.min(4, composeState().size + 1); onChange()
+        local c = composeState()
+        c.size = math.min(ns:GetGroupCapacity(c.dungeon) - 1, c.size + 1); onChange()
     end)
 
     -- note
@@ -946,7 +984,9 @@ function compose.Refresh()
     end
 
     compose.sizeLabel:SetText(ns:L("members"))
-    compose.sizeValue:SetText(c.size .. " / 5")
+    local capacity = ns:GetGroupCapacity(c.dungeon)
+    c.size = math.max(1, math.min(capacity - 1, tonumber(c.size) or 1))
+    compose.sizeValue:SetText(c.size .. " / " .. capacity)
     for _, w in ipairs({ compose.sizeLabel, compose.minus, compose.plus, compose.sizeValue }) do w:SetShown(not lfg) end
 
     compose.noteLabel:SetText(ns:L("note"))
@@ -1028,6 +1068,56 @@ end
 
 function ns.HideRepostReminder()
     if reminder then reminder:Hide() end
+end
+
+-----------------------------------------------------------------------------
+-- Keyword alert
+-----------------------------------------------------------------------------
+local keywordPopup
+
+local function buildKeywordPopup()
+    local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    f:SetSize(420, 92)
+    f:SetPoint("TOP", UIParent, "TOP", 0, -56)
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
+    f:SetClampedToScreen(true)
+    f:EnableMouse(false)
+    UIKit:ApplySurface(f, S().bgSecondary, S().accent)
+
+    f.title = UIKit:CreateLabel(f, "GameFontNormal", "TOPLEFT", f, "TOPLEFT", 14, -12, S().accent)
+    f.title:SetWidth(356)
+    f.title:SetJustifyH("LEFT")
+
+    f.message = UIKit:CreateLabel(f, "GameFontHighlightSmall", "TOPLEFT", 14, -37)
+    f.message:SetPoint("BOTTOMRIGHT", -14, 11)
+    f.message:SetJustifyH("LEFT")
+    f.message:SetJustifyV("TOP")
+    f.message:SetWordWrap(true)
+    if f.message.SetMaxLines then f.message:SetMaxLines(3) end
+
+    local close = UIKit:CreateCloseButton(f, function() f:Hide() end)
+    close:SetPoint("TOPRIGHT", -8, -8)
+    f:SetScript("OnHide", function(self)
+        if self.timer then
+            self.timer:Cancel()
+            self.timer = nil
+        end
+    end)
+    return f
+end
+
+function ns.ShowKeywordAlert(title, message)
+    keywordPopup = keywordPopup or buildKeywordPopup()
+    local f = keywordPopup
+    if f.timer then f.timer:Cancel() end
+    ns.FitText(f.title, title, 356, 13, 10)
+    f.message:SetText(message)
+    f:Show()
+    f:Raise()
+    f.timer = C_Timer.NewTimer(8, function()
+        f.timer = nil
+        f:Hide()
+    end)
 end
 
 -----------------------------------------------------------------------------
