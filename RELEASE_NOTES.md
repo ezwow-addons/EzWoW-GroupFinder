@@ -1,11 +1,11 @@
-# v1.0.25
+# v1.0.26
 
 ### 한국어
-- 유틸리티 바의 메모 창과 함께 열려 있을 때, Shift+클릭한 링크가 지금 쓰고 있거나 마지막에 쓰던 칸으로 들어갑니다.
-- 목록 메뉴를 연 동안 바깥을 누르면 메뉴만 닫히고 그 클릭이 사라지던 문제를 수정했습니다. 이제 메뉴가 닫히면서 누른 곳도 눌립니다.
-- 후원 주소 창의 빈 곳을 누르면 뒤가 눌리던 문제를 수정했습니다.
+
+- 모집 글을 지정한 키워드로 확인하고, 일치하는 모집 글의 알림을 받을 수 있습니다.
+- 공유 기록을 EzWoW 채널에서 주고받고, 대량 기록을 여러 프레임에 나눠 처리합니다.
 
 ### English
-- With the Utility Bar memo window open too, a Shift+clicked link goes to the box you are typing in or typed in last.
-- With a drop-down list open, a click outside it now closes the list and also reaches what you clicked.
-- Clicking empty space in the donation box no longer clicks what is behind it.
+
+- Use keywords to find recruitment posts and receive alerts when a post matches.
+- Shared records now use the EzWoW channel, and large record batches are processed over multiple frames.
