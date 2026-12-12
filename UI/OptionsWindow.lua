@@ -23,6 +23,7 @@ local function showDonatePopup()
         UIKit:ApplyBackdrop(copyBox)
         copyBox:SetBackdropColor(S.bgPrimary[1], S.bgPrimary[2], S.bgPrimary[3], 0.98)
         copyBox:SetBackdropBorderColor(rgba(S.accent))
+        if ns.Skin then ns.Skin.Window(copyBox) end
 
         copyBox.label = copyBox:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         copyBox.label:SetPoint("TOP", 0, -14)
@@ -81,6 +82,7 @@ function ns:ToggleOptions()
     UIKit:ApplyBackdrop(configFrame, 1, 1)
     configFrame:SetBackdropColor(rgba(S.bgPrimary))
     configFrame:SetBackdropBorderColor(rgba(S.border))
+    if ns.Skin then ns.Skin.Window(configFrame) end
 
     local top = UIKit:CreateHeader(configFrame, ns.TITLE)
     top.subtitle:SetWidth(320)

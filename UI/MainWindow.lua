@@ -205,14 +205,21 @@ local function showPostTooltip(row)
     if not post.mine then
         GameTooltip:AddLine(ns:L("tipClick"), rgba(S().textMuted))
         GameTooltip:AddLine(ns:L("tipAlt"), rgba(S().textMuted))
+        GameTooltip:AddLine(ns:L("hideSingle"), rgba(S().textMuted))
     end
     GameTooltip:Show()
+end
+
+local function actionable(row)
+    local post = ns.CurrentBrowsePost(row.post)
+    if not post then ns.Print(ns:L("stalePost")) end
+    return post
 end
 
 local function createPostRow(list)
     local row = CreateFrame("Button", nil, list, "BackdropTemplate")
     UIKit:ApplyBackdrop(row)
-    row:RegisterForClicks("LeftButtonUp")
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
     row.bar = row:CreateTexture(nil, "ARTWORK")
     row.bar:SetPoint("TOPLEFT", 1, -1)
@@ -250,8 +257,8 @@ local function createPostRow(list)
     row.invite:SetPoint("BOTTOMRIGHT", -8, 5)
     row.whisper = UIKit:CreateButton(row, 54, 20, "", true, "GameFontHighlightSmall")
     row.whisper:SetPoint("RIGHT", row.invite, "LEFT", -4, 0)
-    row.whisper:SetScript("OnClick", function() if row.post then ns.WhisperPlayer(row.post.sender) end end)
-    row.invite:SetScript("OnClick", function() if row.post then ns.InvitePlayer(row.post.sender) end end)
+    row.whisper:SetScript("OnClick", function() local post = actionable(row); if post then ns.WhisperPlayer(post.sender) end end)
+    row.invite:SetScript("OnClick", function() local post = actionable(row); if post then ns.InvitePlayer(post.sender) end end)
 
     -- one-click join whispers (tank / healer / dps) on recruiting posts
     row.joinBtns = {}
@@ -259,8 +266,9 @@ local function createPostRow(list)
         local b = UIKit:CreateButton(row, 34, 20, "", false, "GameFontHighlightSmall")
         b.role = role
         b:SetScript("OnClick", function(self)
-            if not row.post then return end
-            if ns.SendJoinWhisper(row.post, self.role) then
+            local post = actionable(row)
+            if not post then return end
+            if ns.SendJoinWhisper(post, self.role) then
                 ns.Print(string.format(ns:L("joinSent"), row.post.shortName or row.post.sender))
             end
         end)
@@ -276,16 +284,21 @@ local function createPostRow(list)
         row.joinBtns[role] = b
     end
 
-    row:SetScript("OnClick", function(self)
+    row:SetScript("OnClick", function(self, button)
         local post = self.post
         if not post or post.mine then return end
+        if button == "RightButton" then
+            ns.HideBrowsePost(post)
+            ns.RefreshMainWindow()
+            return
+        end
         if IsAltKeyDown() then
             ns.db.blocked[post.sender] = true
             ns.Print(string.format(ns:L("blockedMsg"), post.shortName))
             ns.RefreshMainWindow()
             return
         end
-        ns.WhisperPlayer(post.sender)
+        if actionable(self) then ns.WhisperPlayer(post.sender) end
     end)
     row:SetScript("OnEnter", function(self)
         self.hover = true
@@ -302,6 +315,7 @@ end
 
 function browse.paintPost(row)
     local post = row.post
+    if ns.Skin then ns.Skin.Row(row, row.hover) end
     if row.hover then
         row:SetBackdropColor(rgba(S().bgHover))
         row:SetBackdropBorderColor(rgba(post and kindColor(post) or S().accent))
@@ -427,6 +441,7 @@ local function buildBrowse(parent)
     UIKit:ApplyBackdrop(side)
     side:SetBackdropColor(S().bgInput[1], S().bgInput[2], S().bgInput[3], 0.7)
     side:SetBackdropBorderColor(rgba(S().border))
+    if ns.Skin then ns.Skin.Card(side) end
     browse.categories = UIKit:CreateScrollList(side, 22, 0, 3, createCategoryRow, updateCategoryRow)
     browse.categories:SetPoint("TOPLEFT", 4, -4)
     browse.categories:SetPoint("BOTTOMRIGHT", -2, 4)
@@ -1020,6 +1035,7 @@ local function buildReminder()
     UIKit:ApplyBackdrop(f)
     f:SetBackdropColor(rgba(S().bgSecondary))
     f:SetBackdropBorderColor(rgba(S().accent))
+    if ns.Skin then ns.Skin.Window(f) end
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
@@ -1083,6 +1099,7 @@ local function buildKeywordPopup()
     f:SetClampedToScreen(true)
     f:EnableMouse(false)
     UIKit:ApplySurface(f, S().bgSecondary, S().accent)
+    if ns.Skin then ns.Skin.Window(f) end
 
     f.title = UIKit:CreateLabel(f, "GameFontNormal", "TOPLEFT", f, "TOPLEFT", 14, -12, S().accent)
     f.title:SetWidth(356)
@@ -1151,6 +1168,7 @@ local function buildWindow()
     UIKit:ApplyBackdrop(window, 1, 1)
     window:SetBackdropColor(rgba(S().bgPrimary))
     window:SetBackdropBorderColor(rgba(S().border))
+    if ns.Skin then ns.Skin.Window(window) end
     window.OnMoved = savePosition
     if UISpecialFrames then tinsert(UISpecialFrames, "EzWoWGroupFinderMain") end
 
@@ -1197,13 +1215,26 @@ local function buildWindow()
     window.footer:SetTextColor(rgba(S().textMuted))
     window.clearBtn = UIKit:CreateButton(window, 110, 22, "", false, "GameFontHighlightSmall")
     window.clearBtn:SetPoint("BOTTOMRIGHT", -12, 7)
-    window.clearBtn:SetScript("OnClick", function() ns.ClearPosts() end)
+    window.clearBtn:SetScript("OnClick", function()
+        if ns.IsBrowsePaused() then ns.ToggleBrowsePause() end
+        ns.ClearPosts()
+    end)
+    local function footerButton(width, previous, action)
+        local b = UIKit:CreateButton(window, width, 22, "", false, "GameFontHighlightSmall")
+        b:SetPoint("RIGHT", previous, "LEFT", -4, 0)
+        b:SetScript("OnClick", function() action(); ns.RefreshMainWindow() end)
+        return b
+    end
+    window.restore = footerButton(98, window.clearBtn, function() ns.RestoreBrowsePosts(true) end)
+    window.pause = footerButton(142, window.restore, ns.ToggleBrowsePause)
+    window.sort = footerButton(100, window.pause, function() ns.db.sortBySender = not ns.db.sortBySender end)
     window.version = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     window.version:SetPoint("RIGHT", window.clearBtn, "LEFT", -12, 0)
 
     window:SetScript("OnShow", function() ns.RefreshMainWindow() end)
     window:SetScript("OnHide", function()
         UIKit.HideMenu()
+        if ns.IsBrowsePaused() then ns.ToggleBrowsePause() end
         if ns.RefreshLauncher then ns.RefreshLauncher() end
     end)
 
@@ -1240,6 +1271,18 @@ function ns.RefreshMainWindow()
 
     browse.panel:SetShown(not isCompose)
     compose.panel:SetShown(isCompose)
+    local new = ns.BrowsePausedCount(db.selected, browse.search:GetText())
+    window.pause:SetShown(not isCompose)
+    window.restore:SetShown(not isCompose)
+    window.sort:SetShown(not isCompose)
+    window.version:SetShown(isCompose)
+    window.pause:SetLabel(new and ns:L("resumeFeed"):format(new) or ns:L("pauseFeed"))
+    window.pause:SetActive(new ~= nil)
+    window.sort:SetLabel(ns:L("senderOrder"))
+    window.sort:SetActive(db.sortBySender == true)
+    local hidden = ns.RestoreBrowsePosts(false)
+    window.restore:SetLabel(ns:L("restorePosts"):format(hidden))
+    window.restore:SetEnabledState(hidden > 0)
     window.clearBtn:SetShown(not isCompose)
     window.clearBtn:SetLabel(ns:L("clear"))
     window.footer:SetText(string.format(ns:L("footer"), total, db.expireMinutes))

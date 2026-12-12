@@ -28,6 +28,7 @@
 ## SavedVariables: EzWoW_GroupFinderDB, EzWoW_SharedData, EzWoW_ShareStore_GroupFinder
 
 Libs\EzWoWGamePad\GamePad.lua
+Libs\EzWoWSkin\Skin.lua
 Libs\EzWoWShare\Share.lua
 Core\Init.lua
 Core\Locales.lua

@@ -346,7 +346,7 @@ end
 -- True when the post passes the type / boost / blocked / level filters (not the category).
 function ns.PostVisible(post)
     local db = ns.db
-    if db.blocked[post.sender] then return false end
+    if post.hidden or db.blocked[post.sender] then return false end
     if post.kind == "lfm" and not db.showLFM then return false end
     if post.kind == "lfg" and not db.showLFG then return false end
     if post.boost and db.hideBoost then return false end
@@ -382,22 +382,93 @@ local function postInCategory(post, category)
     return false
 end
 
+-- A paused list owns its order and row targets. Collection and notifications stay live.
+local frozen, snapshotText
+local hideSequence = 0
+function ns.IsBrowsePaused()
+    return frozen ~= nil
+end
+
+local function matchesBrowse(post, category, search)
+    return ns.PostVisible(post) and postInCategory(post, category or "all")
+        and (not search or post.searchText:find(search, 1, true))
+end
+
+function ns.ToggleBrowsePause()
+    if frozen then frozen, snapshotText = nil, nil else
+        frozen, snapshotText = {}, {}
+        for i, post in ipairs(ns.Posts) do
+            frozen[i] = post
+            snapshotText[post.sender] = post.text
+        end
+    end
+end
+
+function ns.BrowsePausedCount(category, search)
+    if not frozen then return nil end
+    search = search and search ~= "" and ns.LowerText(search) or nil
+    local n, oldest = 0, GetTime() - ns.db.expireMinutes * 60
+    for _, post in ipairs(ns.Posts) do
+        if post.time >= oldest and snapshotText[post.sender] ~= post.text and matchesBrowse(post, category, search) then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+function ns.CurrentBrowsePost(post)
+    local live = post and postBySender[post.sender]
+    if live and live.text == post.text and GetTime() - live.time <= ns.db.expireMinutes * 60 then return live end
+end
+
+function ns.HideBrowsePost(post)
+    hideSequence = hideSequence + 1
+    post.hidden = hideSequence
+    local live = ns.CurrentBrowsePost(post)
+    if live then live.hidden = post.hidden end
+end
+
+function ns.RestoreBrowsePosts(restore)
+    local n, latest = 0, 0
+    local seen = {}
+    local function visit(list)
+        for _, post in ipairs(list) do
+            local mark = post.hidden
+            if mark and not seen[mark] then
+                seen[mark], n = true, n + 1
+                latest = math.max(latest, mark)
+            end
+        end
+    end
+    visit(ns.Posts)
+    if frozen then visit(frozen) end
+    if restore and n > 0 then
+        local function undo(list)
+            for _, post in ipairs(list) do
+                if post.hidden == latest then post.hidden = nil end
+            end
+        end
+        undo(ns.Posts)
+        if frozen then undo(frozen) end
+    end
+    return n
+end
+
 function ns.GetFilteredPosts(category, search)
     local out = {}
     search = search and search ~= "" and ns.LowerText(search) or nil
-    for _, post in ipairs(ns.Posts) do
-        if ns.PostVisible(post) and postInCategory(post, category or "all") then
-            if not search or post.searchText:find(search, 1, true) then
-                out[#out + 1] = post
-            end
-        end
+    for _, post in ipairs(frozen or ns.Posts) do
+        if matchesBrowse(post, category, search) then out[#out + 1] = post end
+    end
+    if ns.db.sortBySender then
+        table.sort(out, function(a, b) return a.sender < b.sender end)
     end
     return out
 end
 
 function ns.CountByCategory()
     local counts = { all = 0, mylevel = 0 }
-    for _, post in ipairs(ns.Posts) do
+    for _, post in ipairs(frozen or ns.Posts) do
         if ns.PostVisible(post) then
             counts.all = counts.all + 1
             local fits, counted = false, {}
@@ -600,6 +671,7 @@ local function onChat(event, text, sender, _, channelName, _, _, _, _, channelBa
     local previous = postBySender[sender]
     nextId = nextId + 1
     post.id = nextId
+    post.hidden = previous and previous.text == post.text and previous.hidden or nil
     post.sender = sender
     post.shortName = ns.ShortName(sender)
     post.class = senderClass(guid) or (previous and previous.class)
